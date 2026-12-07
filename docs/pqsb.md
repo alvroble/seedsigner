@@ -14,8 +14,8 @@ as a reference design for testing, with a small coordinator in [`tools/pqsb_coor
 | `src/seedsigner/pqsb/{ecc,predicate,script,tx,p2wsh,p2wsh_pins,model}.py` | copied from PQSB's `qsb2` (commit d021ad90): the lock, its search and a model of Script; only a RIPEMD160 fallback added |
 | `src/seedsigner/pqsb/vault.py` | new: vaults from the seed, the PSBT fields, the device's checks and signer, the coordinator's helpers |
 | `src/seedsigner/views/pqsb_views.py` | the device's screens: vault export, the spend's review, the search, errors |
-| `tools/pqsb_coordinator/` | the coordinator: vaults, PSBTs, QR in and out, broadcast |
-| `tests/test_pqsb.py`, `tests/test_pqsb_coordinator.py` | unit, flow and round-trip tests |
+| `tools/pqsb_coordinator/` | the coordinator (TUI and CLI): an xpub wallet with coin control, PQSB vaults, QR in and out, broadcast, explorer links; a regtest network in Docker; a simulated SeedSigner |
+| `tests/test_pqsb.py`, `tests/test_pqsb_coordinator.py`, `tests/test_pqsb_tui.py` | unit, flow and round-trip tests; the whole flow on regtest |
 
 The PQSB repository has no license file. The copied code is for private testing only: do not publish it.
 
@@ -91,6 +91,8 @@ rate, so a first run at level 64 measures it. At 20 thousand a second: level 64 
   refuse to build one (ours does). A fee bump is a second spend: there is none.
 * **One coin a vault.** Paying a vault twice leaves a coin that cannot be spent safely.
 * **Coordinator support.** No wallet knows these scripts; `tools/pqsb_coordinator` is the only one.
+* **Mempool policy.** The spend is a standard P2WSH spend (about 1,060 vB, 51 witness items of at most 80 bytes, a
+  1,985-byte script): Bitcoin Core 28.1 relays and mines it on regtest with default policy.
 * **Quantum safety needs the script hidden** until the spend: never reuse a vault, never reveal its script.
 * **The copied code has no license**, and the PQSB scheme has no audit.
 

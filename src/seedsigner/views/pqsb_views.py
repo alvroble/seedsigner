@@ -9,14 +9,13 @@ Two flows:
 import logging
 import threading
 import time
-from dataclasses import dataclass
 
 from gettext import gettext as _
 
 from seedsigner.gui.components import FontAwesomeIconConstants, GUIConstants, SeedSignerIconConstants
 from seedsigner.gui.screens.screen import (RET_CODE__BACK_BUTTON, ButtonListScreen, ButtonOption,
                                            DireWarningScreen, LargeIconStatusScreen, QRDisplayScreen, WarningScreen)
-from seedsigner.models.encode_qr import BaseFountainQrEncoder
+from seedsigner.models.encode_qr import UrBytesQrEncoder  # noqa: F401 (re-exported for the tests)
 from seedsigner.models.settings_definition import SettingsConstants
 from seedsigner.models.threads import BaseThread
 from seedsigner.views.view import BackStackView, Destination, MainMenuView, View
@@ -47,20 +46,6 @@ def _duration(seconds: float) -> str:
 # Rough Python search rates in tries a second, for the estimate shown before signing. A guess until measured on
 # the device: tests/test_pqsb.py and docs/pqsb.md say how to measure it.
 ESTIMATED_RATE = 20_000
-
-
-
-@dataclass
-class UrBytesQrEncoder(BaseFountainQrEncoder):
-    """An animated UR "bytes" QR of any payload."""
-    payload: bytes = None
-
-    def __post_init__(self):
-        from urtypes.bytes import Bytes
-        from seedsigner.helpers.ur2.ur import UR
-        from seedsigner.helpers.ur2.ur_encoder import UREncoder
-        super().__post_init__()
-        self.ur2_encode = UREncoder(ur=UR("bytes", Bytes(self.payload).to_cbor()), max_fragment_len=self.qr_max_fragment_size)
 
 
 

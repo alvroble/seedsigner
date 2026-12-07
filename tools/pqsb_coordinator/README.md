@@ -1,103 +1,138 @@
 # PQSB coordinator (experimental)
 
-A small command-line coordinator for spending PQSB vaults with a SeedSigner. It is the "wallet" half of the reference
-design in [`docs/pqsb.md`](../../docs/pqsb.md). It holds no secrets: only the public part of each vault (its script),
-which the SeedSigner exports.
+A small coordinator for a SeedSigner: a watch-only wallet from the SeedSigner's xpub, with coin control, and PQSB vault
+spends. It builds PSBTs, shows them as animated QRs, reads the signed PSBT back, checks it, broadcasts it, and links
+every transaction to a block explorer. It holds no secrets. It is the "wallet" half of the reference design in
+[`docs/pqsb.md`](../../docs/pqsb.md).
 
 **Experimental. Regtest first, then testnet or signet. Never more than you can lose.**
 
+| file | what it is |
+|---|---|
+| `tui.py` | the TUI (Textual): Wallet, PQSB vaults, Pending, History tabs |
+| `pqsb_coordinator.py` | the same as commands, for scripts |
+| `core.py` | the logic both use: state, Bitcoin Core / Esplora, the xpub wallet, QR in and out |
+| `sim_seedsigner.py` | a simulated SeedSigner for tests: SeedSigner's own QR, PSBT and PQSB code, with a test seed |
+| `regtest/` | Bitcoin Core 28.1 and btc-rpc-explorer in Docker, and `demo.sh`, the whole flow in one script |
+
 ## Install
 
-From the repository root, in a virtualenv:
+From the repository root, in a virtualenv (Python 3.10 or later):
 
 ```sh
-pip install embit qrcode Pillow urtypes      # what the coordinator needs
+pip install -r requirements.txt -r tools/pqsb_coordinator/requirements.txt
 pip install opencv-python pyzbar             # optional: read the SeedSigner's QR with a webcam (needs the zbar library)
 ```
 
-It runs on Python 3.10 or later and imports `src/seedsigner/pqsb` directly, so the coordinator and the device always
-use the same code.
+The coordinator imports `src/seedsigner` directly, so the coordinator and the device always run the same PQSB code.
 
-## A spend on regtest, start to finish
+## The regtest network
 
-1. A node and coins to play with:
+Docker and Docker Compose:
 
-   ```sh
-   bitcoind -regtest -daemon -fallbackfee=0.0001
-   bitcoin-cli -regtest createwallet play
-   bitcoin-cli -regtest -generate 101
-   ```
+```sh
+tools/pqsb_coordinator/regtest/regtest.sh up        # Bitcoin Core (txindex) + explorer; a "miner" wallet with 101 blocks
+```
 
-2. On the SeedSigner: Settings > Advanced > Bitcoin network > **Regtest**. Load a seed. Then Tools > **PQSB vault**, choose the
-   seed, a level (**64** for a first try: seconds on the device) and **Vault #0**, then **Export to coordinator**.
+* Bitcoin Core RPC: `http://127.0.0.1:18443`, user `pqsb`, password `pqsb`
+* Block explorer (btc-rpc-explorer): <http://127.0.0.1:3002>
+* `regtest.sh mine [N]`, `regtest.sh send ADDRESS BTC`, `regtest.sh cli ...`, `regtest.sh down` (deletes the chain)
 
-3. Read the export, either with a webcam or by pasting the UR parts:
+## The whole flow without a device
 
-   ```sh
-   C="python3 tools/pqsb_coordinator/pqsb_coordinator.py --network regtest"
-   $C import-vault --webcam
-   ```
+`demo.sh` runs every step with the simulated SeedSigner, which signs with SeedSigner's own code and the BIP 39 test
+seed (`abandon ... about`):
 
-   Export **Vault #1** the same way: it will take the change.
+```sh
+tools/pqsb_coordinator/regtest/regtest.sh up
+PYTHON=.venv/bin/python tools/pqsb_coordinator/regtest/demo.sh
+```
 
-4. Fund vault #0 from the node's wallet (this also mines a block on regtest), and check:
+1. export the xpub (UR crypto-account) and import it as a watch-only wallet in the node
+2. fund the wallet with three coins from the miner
+3. coin control: spend only the 0.3 BTC coin
+4. export two fresh PQSB vaults (level 64) and import them
+5. fund the first vault from the wallet
+6. spend the first vault: part to the wallet, the change to the second vault
+7. check that a second spend of the first vault is refused
 
-   ```sh
-   $C fund 64/0 200000
-   $C vaults --refresh
-   ```
+It ends with the explorer link of each transaction. `tests/test_pqsb_tui.py` runs the same flow through the TUI
+(`PQSB_REGTEST=1 pytest tests/test_pqsb_tui.py`).
 
-5. Build the spend. The QR loops in the terminal; `--gif DIR` also writes an animated GIF, which is easier to scan
-   full screen:
+## With a SeedSigner
 
-   ```sh
-   $C --gif /tmp spend 64/0 --to bcrt1q...:120000 --change-vault 64/1 --fee-rate 2
-   ```
-
-6. On the SeedSigner: **Scan**, scan the QR, select the seed. The device checks the vault against the seed, shows the
-   amounts and the outputs, and then searches. It shows the signed PSBT as a QR.
-
-7. Read it back. The coordinator accepts only a change of nLockTime and the input's nSequence, and checks the spend
-   with the PQSB script model and Bitcoin Core's relay limits. Then broadcast it and mine it:
+1. On the SeedSigner: Settings > Advanced > Bitcoin network > **Regtest**. Load a seed.
+2. Start the TUI:
 
    ```sh
-   $C finalize --webcam --out /tmp/spend.hex
-   $C broadcast 64/0
-   bitcoin-cli -regtest -generate 1
+   python3 tools/pqsb_coordinator/tui.py --network regtest --rpc-user pqsb --rpc-password pqsb
    ```
 
-`$C tui` walks the same steps from a menu.
+3. **Wallet > Import xpub.** On the SeedSigner: Seeds > your seed > Export Xpub > Single Sig > Native Segwit. Read the
+   QR with **Webcam**, or paste the UR parts.
+4. **Receive**, then pay that address from the node: `regtest.sh send ADDRESS 1`. Press `r` to refresh.
+5. **Send with coin control:** Enter on the coins to use (none selected: automatic), the address, the amount (or *max*),
+   the fee rate, **Create PSBT**. Scan the QR with the SeedSigner (Scan). **Save GIF** writes the QR as an animated GIF,
+   which is easier to scan full screen. Then **Read signed PSBT** with the webcam, **Broadcast**, `m` to mine a block,
+   and **Open in explorer**.
+6. **PQSB vaults > Import vault.** On the SeedSigner: Tools > PQSB vault > the seed > level 64 > Vault #0 > Export to
+   coordinator. Import Vault #1 the same way: it will take the change.
+7. **Fund** vault #0 from the wallet (it uses the wallet's coin control), sign, broadcast, mine.
+8. **Spend** vault #0: an address, an amount, the change vault (e.g. `64/1`), **Create vault spend**. The SeedSigner
+   checks the vault against its seed, shows the outputs, and searches (seconds at level 64). Read the signed PSBT back,
+   broadcast, mine, and open it in the explorer.
+
+Keys: `r` refresh, `m` mine a block (regtest), `q` quit. The **Pending** tab shows PSBTs waiting for the device: show
+the QR again, read the signed one, broadcast, or discard a wallet PSBT. **History** lists the wallet's transactions and
+the vault spends.
 
 ## Commands
 
-| command | what it does |
-|---|---|
-| `import-vault [--input X] [--webcam]` | read a vault export: UR parts (pasted, a file, or one string), base64 or hex |
-| `vaults [--refresh]` | list the vaults; `--refresh` looks up their coins |
-| `fund VAULT SATS` | regtest/testnet: pay a vault from the node's wallet (and mine on regtest) |
-| `spend VAULT --to ADDR:SATS ... --change-vault VAULT` or `--all ADDR` | build the PSBT and show its QR |
-| `show VAULT` | show a pending spend's QR again (the same PSBT: safe to sign again) |
-| `finalize [--input X] [--webcam] [--out FILE]` | read the signed PSBT, check it, write the transaction |
-| `broadcast VAULT` | send the checked transaction |
-| `tui` | an interactive menu |
+The same operations without the TUI (`--help` for all options):
 
-A vault is named by its number in `vaults`, by `level/index`, by `fingerprint/level/index` or by its address.
+```sh
+C="python3 tools/pqsb_coordinator/pqsb_coordinator.py --network regtest --rpc-user pqsb --rpc-password pqsb"
+$C import-xpub [--webcam | --input FILE_OR_TEXT]
+$C receive
+$C coins
+$C send --to ADDRESS:SATS [--coin TXID:VOUT ...] [--max] [--fee-rate R]
+$C import-vault [--webcam | --input FILE_OR_TEXT]
+$C vaults --refresh
+$C spend VAULT --to ADDRESS:SATS --change-vault VAULT    # or --all ADDRESS
+$C pending
+$C show ID_OR_VAULT
+$C read [--webcam | --input FILE_OR_TEXT]                 # the signed PSBT: checked, not broadcast
+$C broadcast ID_OR_VAULT
+$C history                                                # explorer links
+$C mine [N]
+```
 
-Backends: your own node over RPC (default: `127.0.0.1` on the network's port, cookie from `~/.bitcoin`; or
-`--rpc-url`, `--rpc-user`, `--rpc-password`, `--rpc-cookie`), or `--esplora URL` (a public Esplora learns your
-addresses). State: `~/.pqsb-coordinator/NETWORK.json` (or `--state`).
+`--gif DIR` writes each QR as an animated GIF; `--no-show` skips the terminal QR. Other backends: `--rpc-url`,
+`--rpc-cookie` (default `~/.bitcoin/<network>/.cookie`), or `--esplora URL` (PQSB vaults only: the xpub wallet needs a
+node). `--explorer URL` sets the explorer for links (default: the regtest one, else mempool.space). State:
+`~/.pqsb-coordinator/NETWORK.json` (or `--state`).
+
+## How it works
+
+* **The xpub wallet** is a watch-only descriptor wallet in your Bitcoin Core (`wpkh([fp/84h/1h/0h]tpub.../0/*)` and
+  `/1/*`). The coordinator accepts SeedSigner's static `[fp/path]xpub` QR (any SLIP-132 version), a descriptor, or the
+  UR crypto-account. Coin control passes the chosen coins to `walletcreatefundedpsbt` with automatic selection off.
+  The signed PSBT is combined with the one built here and finalized by the node.
+* **PQSB vaults** are watched in a second watch-only wallet, so that their coins never mix with the xpub's coin
+  control. The PSBT fields are in [`docs/pqsb.md`](../../docs/pqsb.md).
 
 ## What the coordinator enforces
 
-* **One spend a vault.** A second, different spend would show more of the vault's openings and weaken it. `spend`
-  refuses a vault that already has a pending spend; `show` gives the same PSBT again, which the device signs to the
-  same transaction (its search is deterministic).
+* **One spend a vault.** A second, different spend would show more of the vault's openings and weaken it. A vault with
+  a pending spend cannot get another one, and its pending spend cannot be discarded; `show` gives the same PSBT again,
+  which the device signs to the same transaction (its search is deterministic).
 * **Change goes to a fresh vault** of the same seed, never back to the vault being spent.
-* **One coin a vault.** Pay each vault once. A second coin at a spent vault cannot be spent safely.
-* **What the device returns** may differ from the PSBT built here only in nLockTime and nSequence.
+* **One coin a vault.** The TUI refuses to fund a vault that was funded before.
+* **What the device returns** may differ from the PSBT built here only in nLockTime and the vault input's nSequence (a
+  vault spend), or not at all (a wallet spend).
 
 ## Tests
 
-`tests/test_pqsb_coordinator.py` runs the whole round trip through the QR formats (device export, coordinator PSBT,
-SeedSigner's own QR decoder, device signing, finalize). With `PQSB_VERIFIER` set to a build of PQSB's `verifier/`
-(`cargo build --release`), it also checks the transaction with Bitcoin Core's consensus library.
+* `tests/test_pqsb_coordinator.py`: the round trip through the QR formats, without a node. With `PQSB_VERIFIER` set to
+  a build of PQSB's `verifier/` (`cargo build --release`), it also checks the spend with Bitcoin Core's consensus library.
+* `tests/test_pqsb_tui.py`: the whole flow through the TUI against the regtest network (`PQSB_REGTEST=1`).

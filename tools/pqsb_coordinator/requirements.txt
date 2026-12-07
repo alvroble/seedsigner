@@ -1,0 +1,3 @@
+# The PQSB coordinator (CLI and TUI). SeedSigner's own requirements.txt covers embit, qrcode, Pillow and urtypes;
+# this adds the TUI. Optional, for reading QRs with a webcam: opencv-python, pyzbar (and the zbar library).
+textual>=8.0

@@ -1,0 +1,51 @@
+# A local regtest network for the PQSB coordinator: Bitcoin Core and a block explorer.
+#   ./regtest.sh up      start, create the miner wallet, mine 101 blocks
+#   ./regtest.sh down    stop and delete everything (the chain lives in a volume)
+# Bitcoin Core RPC: http://127.0.0.1:18443 (user pqsb, password pqsb). Explorer: http://127.0.0.1:3002
+name: pqsb-regtest
+
+services:
+  bitcoind:
+    image: bitcoin/bitcoin:28.1
+    command:
+      - -regtest
+      - -server
+      - -txindex=1
+      - -rpcuser=pqsb
+      - -rpcpassword=pqsb
+      - -rpcbind=0.0.0.0
+      - -rpcallowip=0.0.0.0/0
+      - -fallbackfee=0.0002
+      - -acceptnonstdtxn=0
+      - -printtoconsole
+    ports:
+      - "127.0.0.1:18443:18443"
+    volumes:
+      - bitcoin-data:/home/bitcoin/.bitcoin
+    healthcheck:
+      test: ["CMD", "bitcoin-cli", "-regtest", "-rpcuser=pqsb", "-rpcpassword=pqsb", "getblockchaininfo"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+  explorer:
+    image: getumbrel/btc-rpc-explorer:v3.4.0
+    depends_on:
+      bitcoind:
+        condition: service_healthy
+    environment:
+      BTCEXP_HOST: 0.0.0.0
+      BTCEXP_PORT: "3002"
+      BTCEXP_BITCOIND_HOST: bitcoind
+      BTCEXP_BITCOIND_PORT: "18443"
+      BTCEXP_BITCOIND_USER: pqsb
+      BTCEXP_BITCOIND_PASS: pqsb
+      BTCEXP_NO_RATES: "true"
+      BTCEXP_PRIVACY_MODE: "true"
+      BTCEXP_UI_SHOW_TOOLS_SUBHEADER: "true"
+      BTCEXP_SLOW_DEVICE_MODE: "false"
+    ports:
+      - "127.0.0.1:3002:3002"
+
+volumes:
+  bitcoin-data:
