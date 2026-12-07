@@ -111,6 +111,7 @@ class Controller(Singleton):
     psbt: PSBT = None
     psbt_seed: Seed = None
     psbt_parser: PSBTParser = None
+    pqsb_spend = None                  # (SpendSummary, lock) of a PQSB PSBT being signed; see views/pqsb_views.py
 
     unverified_address = None
 
@@ -186,6 +187,7 @@ class Controller(Singleton):
         # Store one working psbt in memory
         controller.psbt = None
         controller.psbt_parser = None
+        controller.pqsb_spend = None
 
         # Configure the Renderer
         Renderer.configure_instance()
@@ -301,6 +303,7 @@ class Controller(Singleton):
                     self.address_explorer_data = None
                     self.psbt = None
                     self.psbt_parser = None
+                    self.pqsb_spend = None
                     self.psbt_seed = None
                     self.sign_message_data = None
                     self.image_entropy_preview_frames = None

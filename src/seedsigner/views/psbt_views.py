@@ -100,6 +100,13 @@ class PSBTOverviewView(View):
 
         self.loading_screen = None
 
+        # PQSB (experimental): a vault spend has its own checks and signer.
+        from seedsigner.pqsb.vault import is_pqsb_psbt
+        if self.controller.psbt is not None and is_pqsb_psbt(self.controller.psbt):
+            from seedsigner.views.pqsb_views import PQSBOverviewView
+            self.set_redirect(Destination(PQSBOverviewView))
+            return
+
         if not self.controller.psbt_parser or self.controller.psbt_parser.seed != self.controller.psbt_seed:
             # The PSBTParser takes a while to read the PSBT. Run the loading screen while
             # we wait.
