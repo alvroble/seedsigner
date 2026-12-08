@@ -156,7 +156,7 @@ class ReadScreen(ModalScreen):
     @work(thread=True, exclusive=True)
     def scan(self):
         try:
-            got = core.read_webcam(status=lambda s: self.app.call_from_thread(self.query_one("#status", Static).update, f"read {s}"))
+            got = core.read_webcam(status=lambda s: self.app.call_from_thread(self.query_one("#status", Static).update, s))
             self.app.call_from_thread(self.dismiss, got)
         except CoordinatorError as e:
             self.app.call_from_thread(self.query_one("#status", Static).update, Text(str(e), style="red"))
@@ -209,11 +209,11 @@ class InfoScreen(ModalScreen):
     InfoScreen { align: center middle; }
     InfoScreen > Vertical { width: auto; height: auto; border: thick $accent; background: $surface; padding: 0 1; }
     """
-    BINDINGS = [("escape", "close", "Close")]
+    BINDINGS = [("escape", "close", "Close"), ("c", "copy", "Copy")]
 
-    def __init__(self, title: str, body: str, qr: str = None):
+    def __init__(self, title: str, body: str, qr: str = None, copy: str = None):
         super().__init__()
-        self.title_text, self.body, self.qr = title, body, qr
+        self.title_text, self.body, self.qr, self.copy_text = title, body, qr, copy
 
     def compose(self) -> ComposeResult:
         with Vertical():
@@ -221,14 +221,35 @@ class InfoScreen(ModalScreen):
             if self.qr:
                 yield Static(Text(core.qr_text(self.qr), no_wrap=True))
             yield Static(self.body)
-            yield Button("Close", id="close")
+            with Horizontal(classes="form"):
+                if self.copy_text:
+                    yield Button("Copy (c)", id="copy", variant="primary")
+                yield Button("Close", id="close")
 
     def action_close(self):
         self.dismiss(None)
 
+    @on(Button.Pressed, "#copy")
+    def action_copy(self):
+        if not self.copy_text:
+            return
+        copy_to_clipboard(self.app, self.copy_text)
+        self.notify(f"copied {self.copy_text}")
+
     @on(Button.Pressed, "#close")
     def close(self):
         self.dismiss(None)
+
+
+def copy_to_clipboard(app: App, text: str):
+    """The TUI takes the mouse, so the terminal cannot select text in it. pbcopy on macOS; elsewhere the terminal's
+    clipboard escape (OSC 52), which most terminals accept."""
+    import shutil
+    import subprocess
+    if shutil.which("pbcopy"):
+        subprocess.run(["pbcopy"], input=text.encode(), check=False)
+    else:
+        app.copy_to_clipboard(text)
 
 
 # ================================================================ the app
@@ -468,7 +489,7 @@ class CoordinatorApp(App):
     def receive(self):
         addr = self.guard(lambda: self.c.need_wallet().new_address())
         if addr:
-            self.push_screen(InfoScreen("Receive", f"{addr}\n{self.c.address_url(addr)}", qr=addr))
+            self.push_screen(InfoScreen("Receive", f"{addr}\n{self.c.address_url(addr)}", qr=addr, copy=addr))
 
     @on(Button.Pressed, "#send")
     def send(self):
@@ -499,7 +520,7 @@ class CoordinatorApp(App):
         label = self.guard(self.selected_row_key, "#vault_table")
         if label:
             v = self.c.state.find(label)
-            self.push_screen(InfoScreen(f"Vault {label}", f"{v['address']}\n{self.c.address_url(v['address'])}", qr=v["address"]))
+            self.push_screen(InfoScreen(f"Vault {label}", f"{v['address']}\n{self.c.address_url(v['address'])}", qr=v["address"], copy=v["address"]))
 
     @on(Button.Pressed, "#fund")
     def fund(self):

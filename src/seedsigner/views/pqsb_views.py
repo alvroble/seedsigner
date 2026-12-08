@@ -14,7 +14,8 @@ from gettext import gettext as _
 
 from seedsigner.gui.components import FontAwesomeIconConstants, GUIConstants, SeedSignerIconConstants
 from seedsigner.gui.screens.screen import (RET_CODE__BACK_BUTTON, ButtonListScreen, ButtonOption,
-                                           DireWarningScreen, LargeIconStatusScreen, QRDisplayScreen, WarningScreen)
+                                           DireWarningScreen, QRDisplayScreen, WarningScreen)
+from seedsigner.gui.screens.pqsb_screens import PQSBSpendOverviewScreen, PQSBVaultDetailsScreen
 from seedsigner.models.encode_qr import UrBytesQrEncoder  # noqa: F401 (re-exported for the tests)
 from seedsigner.models.settings_definition import SettingsConstants
 from seedsigner.models.threads import BaseThread
@@ -127,7 +128,7 @@ class PQSBVaultIndexView(View):
 
 
 class PQSBVaultDetailsView(View):
-    EXPORT = ButtonOption("Export to coordinator", SeedSignerIconConstants.QRCODE)
+    EXPORT = ButtonOption("Export vault", SeedSignerIconConstants.QRCODE)
     ADDRESS_QR = ButtonOption("Address QR", SeedSignerIconConstants.QRCODE)
 
     def __init__(self, seed_num: int, level: int, index: int):
@@ -141,12 +142,10 @@ class PQSBVaultDetailsView(View):
 
         button_data = [self.EXPORT, self.ADDRESS_QR]
         selected_menu_num = self.run_screen(
-            LargeIconStatusScreen,
+            PQSBVaultDetailsScreen,
             title=_("PQSB vault"),
-            status_icon_name=SeedSignerIconConstants.FINGERPRINT,
-            status_color=GUIConstants.ACCENT_COLOR,
-            status_headline=f"{vault.fingerprint.hex()} L{self.level} #{self.index}",
-            text=vault.address,
+            headline=f"{vault.fingerprint.hex()} L{self.level} #{self.index}",
+            address=vault.address,
             button_data=button_data,
         )
         if selected_menu_num == RET_CODE__BACK_BUTTON:
@@ -199,19 +198,17 @@ class PQSBOverviewView(View):
 
     def run(self):
         s = self.summary
-        text = _("Send {}").format(_sats(s.spend_amount))
+        rows = [(_("Send"), _sats(s.spend_amount))]
         if s.change:
-            text += "\n" + _("Change {}").format(_sats(s.change_amount))
-        text += "\n" + _("Fee {}").format(_sats(s.fee))
+            rows.append((_("Change"), _sats(s.change_amount)))
+        rows.append((_("Fee"), _sats(s.fee)))
 
         button_data = [self.REVIEW, self.SIGN]
         selected_menu_num = self.run_screen(
-            LargeIconStatusScreen,
+            PQSBSpendOverviewScreen,
             title=_("PQSB spend"),
-            status_icon_name=SeedSignerIconConstants.FINGERPRINT,
-            status_color=GUIConstants.ACCENT_COLOR,
-            status_headline=_("Vault #{} L{}").format(s.vault.index, s.vault.level),
-            text=text,
+            headline=_("Vault #{} L{}").format(s.vault.index, s.vault.level),
+            rows=rows,
             button_data=button_data,
         )
         if selected_menu_num == RET_CODE__BACK_BUTTON:
@@ -235,13 +232,12 @@ class PQSBOutputView(View):
         outputs = [(_("Will send"), addr, v) for addr, v in summary.destinations]
         outputs += [(_("Change to vault #{}").format(cv.index), cv.address, v) for cv, v in summary.change]
         title, address, value = outputs[self.output_num]
+        from seedsigner.gui.screens.psbt_screens import PSBTAddressDetailsScreen
         selected_menu_num = self.run_screen(
-            LargeIconStatusScreen,
+            PSBTAddressDetailsScreen,
             title=title,
-            status_icon_name=SeedSignerIconConstants.QRCODE,
-            status_color=GUIConstants.ACCENT_COLOR,
-            status_headline=_sats(value),
-            text=address,
+            address=address,
+            amount=value,
             button_data=[self.NEXT],
         )
         if selected_menu_num == RET_CODE__BACK_BUTTON:
@@ -266,22 +262,27 @@ class PQSBProgressThread(BaseThread):
         with self.lock:
             self.tries = tries
 
-    def run(self):
+    @staticmethod
+    def render_progress(renderer, tries: int, expected: float, elapsed: float):
+        """Draws one frame of the search's progress. Also used by the screenshot generator."""
         from seedsigner.gui.components import TextArea
+        elapsed = max(elapsed, 1e-3)
+        rate = tries / elapsed
+        lines = [_("PQSB search"), _("{:,} tries").format(tries), _("{:.0f}% of expected").format(100 * tries / expected)]
+        if rate > 0:
+            lines.append(_("{:,.0f}/s, {} so far").format(rate, _duration(elapsed)))
+        renderer.draw.rectangle((0, 0, renderer.canvas_width, renderer.canvas_height), fill=GUIConstants.BACKGROUND_COLOR)
+        TextArea(text="\n".join(lines), screen_y=int(renderer.canvas_height / 3)).render()
+        renderer.show_image()
+
+    def run(self):
         from seedsigner.gui.renderer import Renderer
         renderer: Renderer = Renderer.get_instance()
         while self.keep_running:
             with self.lock:
                 tries = self.tries
-            elapsed = max(time.time() - self.started, 1e-3)
-            rate = tries / elapsed
-            lines = [_("PQSB search"), _("{:,} tries").format(tries), _("{:.0f}% of expected").format(100 * tries / self.expected)]
-            if rate > 0:
-                lines.append(_("{:,.0f}/s, {} so far").format(rate, _duration(elapsed)))
             with renderer.lock:
-                renderer.draw.rectangle((0, 0, renderer.canvas_width, renderer.canvas_height), fill=GUIConstants.BACKGROUND_COLOR)
-                TextArea(text="\n".join(lines), screen_y=int(renderer.canvas_height / 3)).render()
-                renderer.show_image()
+                self.render_progress(renderer, tries, self.expected, time.time() - self.started)
             time.sleep(1)
 
 

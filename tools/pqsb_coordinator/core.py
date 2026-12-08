@@ -38,6 +38,20 @@ DEFAULT_EXPLORERS = {"regtest": "http://127.0.0.1:3002", "signet": "https://memp
                      "test": "https://mempool.space/testnet", "main": "https://mempool.space"}
 
 
+REGTEST_MEMPOOL = "http://127.0.0.1:3006"
+
+
+def default_explorer(network: str) -> str:
+    """On regtest, mempool (`regtest.sh mempool`, which labels PQSB spends) when it is running, else btc-rpc-explorer."""
+    if network == "regtest":
+        try:
+            urllib.request.urlopen(REGTEST_MEMPOOL, timeout=0.5).close()
+            return REGTEST_MEMPOOL
+        except Exception:
+            pass
+    return DEFAULT_EXPLORERS.get(network, "")
+
+
 class CoordinatorError(Exception):
     pass
 
@@ -332,33 +346,34 @@ def read_file(path) -> Scanned:
 
 
 def read_webcam(timeout=180, status=print) -> Scanned:
-    """QR parts from a webcam until a UR completes (needs opencv-python and pyzbar)."""
+    """QR parts from a webcam until a UR completes (needs opencv-python and pyzbar). The camera runs in
+    webcam_scan.py, its own process, so that it can show a preview window: on macOS a window needs a main thread,
+    and the TUI has that one."""
+    import subprocess
+    cmd = [sys.executable, os.path.join(HERE, "webcam_scan.py"), "--timeout", str(timeout)]
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL, text=True)
+    result = None
     try:
-        import cv2
-        from pyzbar import pyzbar
-    except ImportError:
-        raise CoordinatorError("the webcam needs: pip install opencv-python pyzbar (and the zbar library)")
-    from seedsigner.helpers.ur2.ur_decoder import URDecoder
-    cam = cv2.VideoCapture(0)
-    dec, seen, start = URDecoder(), set(), time.time()
-    try:
-        while time.time() - start < timeout:
-            ok, frame = cam.read()
-            if not ok:
+        for line in proc.stdout:
+            try:
+                msg = json.loads(line)
+            except ValueError:
                 continue
-            for code in pyzbar.decode(frame):
-                text = code.data.decode(errors="ignore").strip()
-                if not text.lower().startswith("ur:"):
-                    return decode_text([text])
-                if text not in seen:
-                    seen.add(text)
-                    dec.receive_part(text.lower())
-                    status(f"{dec.estimated_percent_complete():.0%}")
-                if dec.is_complete():
-                    return decode_text(sorted(seen))
+            if "status" in msg:
+                status(msg["status"])
+            elif "parts" in msg or "error" in msg:
+                result = msg
+                break
     finally:
-        cam.release()
-    raise CoordinatorError("timed out waiting for the QR")
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+    if result is None:
+        raise CoordinatorError(f"the webcam scanner stopped (exit code {proc.returncode})")
+    if "error" in result:
+        raise CoordinatorError(result["error"])
+    return decode_text(result["parts"])
 
 
 # ================================================================ the xpub wallet
@@ -509,7 +524,7 @@ class Coordinator:
     def __init__(self, state: State, backend: Optional[Backend], explorer: Optional[str] = None):
         self.state, self.backend = state, backend
         self.network = state.network
-        self.explorer = (explorer or DEFAULT_EXPLORERS.get(self.network, "")).rstrip("/")
+        self.explorer = (explorer or default_explorer(self.network)).rstrip("/")
         import hashlib
         stem = os.path.splitext(os.path.basename(state.path))[0]
         name = f"pqsb-{stem}-{hashlib.sha256(os.path.abspath(state.path).encode()).hexdigest()[:8]}"
@@ -558,9 +573,12 @@ class Coordinator:
     def import_vault(self, scanned) -> dict:
         if isinstance(scanned, Scanned):
             if scanned.kind != "bytes":
-                raise CoordinatorError("that is not a PQSB vault export")
+                raise CoordinatorError(f"that is not a PQSB vault export: it read {scanned.kind} {str(scanned.data)[:40]!r}")
             scanned = scanned.data
-        vault = V.Vault.from_payload(scanned)
+        try:
+            vault = V.Vault.from_payload(scanned)
+        except V.PQSBError as e:
+            raise CoordinatorError(f"{e}: it read {len(scanned)} bytes starting {scanned[:8].hex()}")
         entry = self.state.add(vault)
         self.state.save()
         self.watch_vault(entry)

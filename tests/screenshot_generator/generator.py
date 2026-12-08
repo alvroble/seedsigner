@@ -42,7 +42,7 @@ from seedsigner.models.seed import Seed
 from seedsigner.models.settings import Settings
 from seedsigner.models.settings_definition import SettingsConstants, SettingsDefinition
 from seedsigner.views import (MainMenuView, PowerOptionsView, RestartView, RemoveMicroSDWarningView, NotYetImplementedView, UnhandledExceptionView, 
-    psbt_views, seed_views, settings_views, tools_views, scan_views)
+    psbt_views, pqsb_views, seed_views, settings_views, tools_views, scan_views)
 from seedsigner.views.screensaver import OpeningSplashView
 from seedsigner.views.view import CameraConnectionErrorView, NetworkMismatchErrorView, OptionDisabledView, PowerOffView
 
@@ -183,6 +183,59 @@ class SeedExportXpubQR_ScreenBrightnessView(seed_views.SeedExportXpubQRDisplayVi
         self.run_screen(
             SeedExportXpubQR_ScreenBrightnessView.QRDisplayScreenBrightnessTipScreen,
             qr_encoder=self.qr_encoder,  # initialized by SeedExportXpubQRDisplayView
+        )
+
+
+
+# A PQSB vault spend from the "abandon" test seed (seed_12b): vault 64/0 (1,000,000 sats) pays an external address
+# and sends the change to vault 64/1. Built the way the coordinator builds it.
+def make_pqsb_spend_psbt() -> str:
+    from embit.script import address_to_scriptpubkey
+    from seedsigner.pqsb import vault as pqsb_vault
+    level, amount, send = 64, 1_000_000, 250_000
+    vault, _ = pqsb_vault.device_vault(seed_12b.seed_bytes, "main", level, 0)
+    change_vault, _ = pqsb_vault.device_vault(seed_12b.seed_bytes, "main", level, 1)
+    outputs = [(address_to_scriptpubkey("bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4").data, send)]
+    fee = 2 * pqsb_vault.estimate_vsize(level, [outputs[0][0], change_vault.script_pubkey])
+    psbt = pqsb_vault.build_spend_psbt(vault, "11" * 32, 0, amount, outputs, change=(change_vault, amount - send - fee))
+    return psbt.to_string()
+
+BASE64_PQSB_SPEND_PSBT = make_pqsb_spend_psbt()
+
+
+# QRDisplayScreen draws the QR from its own thread; render the first frame directly instead.
+class PQSBVaultQRScreenshotView(pqsb_views.PQSBVaultQRView):
+    @dataclass
+    class FirstQRFrameScreen(BaseScreen):
+        qr_encoder: BaseQrEncoder = None
+
+        def _render(self):
+            image = self.qr_encoder.part_to_image(self.qr_encoder.cur_part(), self.canvas_width, self.canvas_height, border=2, background_color="ffffff")
+            self.renderer.show_image(image)
+
+    def run_screen(self, Screen_cls, **kwargs):
+        return super().run_screen(PQSBVaultQRScreenshotView.FirstQRFrameScreen, qr_encoder=kwargs["qr_encoder"])
+
+
+# PQSBProgressThread draws straight to the renderer from its own thread; wrap one frame of it in a View + Screen.
+class PQSBSearchProgressView(pqsb_views.View):
+    @dataclass
+    class PQSBSearchProgressScreen(BaseScreen):
+        tries: int = 0
+        expected: float = 1
+        elapsed: float = 1
+
+        def _render(self):
+            pqsb_views.PQSBProgressThread.render_progress(self.renderer, self.tries, self.expected, self.elapsed)
+
+    def run(self):
+        from seedsigner.pqsb.vault import expected_tries
+        expected = expected_tries(64)
+        self.run_screen(
+            PQSBSearchProgressView.PQSBSearchProgressScreen,
+            tries=int(expected * 0.42),
+            expected=expected,
+            elapsed=int(expected * 0.42) / pqsb_views.ESTIMATED_RATE,
         )
 
 
@@ -403,6 +456,29 @@ def generate_screenshots(locale):
 
 
         @contextmanager
+        def mock_no_seeds_loaded():
+            with patch.object(controller.storage, 'seeds', []):
+                yield
+
+
+        @contextmanager
+        def mock_pqsb_psbt_loaded():
+            decoder = DecodeQR()
+            decoder.add_data(BASE64_PQSB_SPEND_PSBT)
+            with patch.object(controller, 'psbt', decoder.get_psbt()):
+                with patch.object(controller, 'psbt_seed', seed_12b):
+                    yield
+
+
+        @contextmanager
+        def mock_pqsb_spend_parsed():
+            from seedsigner.pqsb.vault import parse_spend
+            with mock_pqsb_psbt_loaded():
+                with patch.object(controller, 'pqsb_spend', parse_spend(controller.psbt, seed_12b.seed_bytes, "main")):
+                    yield
+
+
+        @contextmanager
         def mock_version_to_most_recent_release():
             # Patch the Version get_* calls to the most recent release
             with patch.multiple(Version,
@@ -573,6 +649,21 @@ def generate_screenshots(locale):
                 ScreenshotConfig(tools_views.ToolsAddressExplorerAddressTypeView, mock_context_manager=mock_multisig_wallet_descriptor_loaded),
                 ScreenshotConfig(tools_views.ToolsAddressExplorerAddressListView),
                 # ScreenshotConfig(tools_views.ToolsAddressExplorerAddressView),
+            ],
+            "PQSB Views": [
+                ScreenshotConfig(pqsb_views.PQSBVaultSelectSeedView),
+                ScreenshotConfig(pqsb_views.PQSBVaultSelectSeedView, screenshot_name="PQSBVaultSelectSeedView_no_seed", mock_context_manager=mock_no_seeds_loaded),
+                ScreenshotConfig(pqsb_views.PQSBVaultLevelView,   dict(seed_num=1)),
+                ScreenshotConfig(pqsb_views.PQSBVaultIndexView,   dict(seed_num=1, level=64)),
+                ScreenshotConfig(pqsb_views.PQSBVaultDetailsView, dict(seed_num=1, level=64, index=0)),
+                ScreenshotConfig(PQSBVaultQRScreenshotView,      dict(seed_num=1, level=64, index=0, export=True),  screenshot_name="PQSBVaultQRView_export"),
+                ScreenshotConfig(PQSBVaultQRScreenshotView,      dict(seed_num=1, level=64, index=0, export=False), screenshot_name="PQSBVaultQRView_address"),
+                ScreenshotConfig(pqsb_views.PQSBOverviewView, mock_context_manager=mock_pqsb_spend_parsed),
+                ScreenshotConfig(pqsb_views.PQSBOutputView, dict(output_num=0), screenshot_name="PQSBOutputView_destination", mock_context_manager=mock_pqsb_spend_parsed),
+                ScreenshotConfig(pqsb_views.PQSBOutputView, dict(output_num=1), screenshot_name="PQSBOutputView_change",      mock_context_manager=mock_pqsb_spend_parsed),
+                ScreenshotConfig(pqsb_views.PQSBSignView, mock_context_manager=mock_pqsb_spend_parsed),
+                ScreenshotConfig(PQSBSearchProgressView),
+                ScreenshotConfig(pqsb_views.PQSBErrorView, dict(message="this vault belongs to another seed")),
             ],
             "Settings Views": settings_views_list + [
                 ScreenshotConfig(settings_views.IOTestView),

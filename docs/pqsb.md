@@ -17,7 +17,9 @@ as a reference design for testing, with a small coordinator in [`tools/pqsb_coor
 | `tools/pqsb_coordinator/` | the coordinator (TUI and CLI): an xpub wallet with coin control, PQSB vaults, QR in and out, broadcast, explorer links; a regtest network in Docker; a simulated SeedSigner |
 | `tests/test_pqsb.py`, `tests/test_pqsb_coordinator.py`, `tests/test_pqsb_tui.py` | unit, flow and round-trip tests; the whole flow on regtest |
 
-The PQSB repository has no license file. The copied code is for private testing only: do not publish it.
+The copied modules are under the MIT License, which PQSB applies to its implementation (upstream `LICENSE`, commit
+ef9130a3; the copied files are the same there). Its notice is in `src/seedsigner/pqsb/LICENSE-PQSB`. PQSB's explorer
+files stay unlicensed upstream, and none of them is copied here.
 
 ## Vaults
 
@@ -94,7 +96,7 @@ rate, so a first run at level 64 measures it. At 20 thousand a second: level 64 
 * **Mempool policy.** The spend is a standard P2WSH spend (about 1,060 vB, 51 witness items of at most 80 bytes, a
   1,985-byte script): Bitcoin Core 28.1 relays and mines it on regtest with default policy.
 * **Quantum safety needs the script hidden** until the spend: never reuse a vault, never reveal its script.
-* **The copied code has no license**, and the PQSB scheme has no audit.
+* **No audit.** The PQSB scheme and its implementation are unaudited research code, provided as is.
 
 ## Tests
 

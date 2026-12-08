@@ -13,7 +13,7 @@ every transaction to a block explorer. It holds no secrets. It is the "wallet" h
 | `pqsb_coordinator.py` | the same as commands, for scripts |
 | `core.py` | the logic both use: state, Bitcoin Core / Esplora, the xpub wallet, QR in and out |
 | `sim_seedsigner.py` | a simulated SeedSigner for tests: SeedSigner's own QR, PSBT and PQSB code, with a test seed |
-| `regtest/` | Bitcoin Core 28.1 and btc-rpc-explorer in Docker, and `demo.sh`, the whole flow in one script |
+| `regtest/` | Bitcoin Core 28.1, btc-rpc-explorer and (optional) mempool in Docker, and `demo.sh`, the whole flow in one script |
 
 ## Install
 
@@ -23,6 +23,10 @@ From the repository root, in a virtualenv (Python 3.10 or later):
 pip install -r requirements.txt -r tools/pqsb_coordinator/requirements.txt
 pip install opencv-python pyzbar             # optional: read the SeedSigner's QR with a webcam (needs the zbar library)
 ```
+
+On macOS: `brew install zbar`, and allow the camera for the app the coordinator runs in (Terminal, iTerm, VS Code...)
+in System Settings > Privacy & Security > Camera, then quit and reopen that app. **Webcam** (or `--webcam`) opens a
+preview window that marks each QR it reads and shows the progress; Esc cancels. `PQSB_WEBCAM=1` picks another camera.
 
 The coordinator imports `src/seedsigner` directly, so the coordinator and the device always run the same PQSB code.
 
@@ -36,6 +40,9 @@ tools/pqsb_coordinator/regtest/regtest.sh up        # Bitcoin Core (txindex) + e
 
 * Bitcoin Core RPC: `http://127.0.0.1:18443`, user `pqsb`, password `pqsb`
 * Block explorer (btc-rpc-explorer): <http://127.0.0.1:3002>
+* mempool, which labels vault spends **PQSB**: `regtest.sh mempool`, then <http://127.0.0.1:3006>. mempool's PQSB
+  detection is newer than its published Docker images, so the first run builds them from source (about 10 minutes,
+  ~2.7 GB). After that `regtest.sh up` starts it too, and the coordinator links to it whenever it is running.
 * `regtest.sh mine [N]`, `regtest.sh send ADDRESS BTC`, `regtest.sh cli ...`, `regtest.sh down` (deletes the chain)
 
 ## The whole flow without a device
@@ -75,8 +82,8 @@ It ends with the explorer link of each transaction. `tests/test_pqsb_tui.py` run
    the fee rate, **Create PSBT**. Scan the QR with the SeedSigner (Scan). **Save GIF** writes the QR as an animated GIF,
    which is easier to scan full screen. Then **Read signed PSBT** with the webcam, **Broadcast**, `m` to mine a block,
    and **Open in explorer**.
-6. **PQSB vaults > Import vault.** On the SeedSigner: Tools > PQSB vault > the seed > level 64 > Vault #0 > Export to
-   coordinator. Import Vault #1 the same way: it will take the change.
+6. **PQSB vaults > Import vault.** On the SeedSigner: Tools > PQSB vault > the seed > level 64 > Vault #0 > Export vault.
+   Import Vault #1 the same way: it will take the change.
 7. **Fund** vault #0 from the wallet (it uses the wallet's coin control), sign, broadcast, mine.
 8. **Spend** vault #0: an address, an amount, the change vault (e.g. `64/1`), **Create vault spend**. The SeedSigner
    checks the vault against its seed, shows the outputs, and searches (seconds at level 64). Read the signed PSBT back,
@@ -109,7 +116,7 @@ $C mine [N]
 
 `--gif DIR` writes each QR as an animated GIF; `--no-show` skips the terminal QR. Other backends: `--rpc-url`,
 `--rpc-cookie` (default `~/.bitcoin/<network>/.cookie`), or `--esplora URL` (PQSB vaults only: the xpub wallet needs a
-node). `--explorer URL` sets the explorer for links (default: the regtest one, else mempool.space). State:
+node). `--explorer URL` sets the explorer for links (default: on regtest the local mempool if it is running, else btc-rpc-explorer; mempool.space elsewhere). State:
 `~/.pqsb-coordinator/NETWORK.json` (or `--state`).
 
 ## How it works

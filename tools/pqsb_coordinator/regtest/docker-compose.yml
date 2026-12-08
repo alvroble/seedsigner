@@ -2,6 +2,9 @@
 #   ./regtest.sh up      start, create the miner wallet, mine 101 blocks
 #   ./regtest.sh down    stop and delete everything (the chain lives in a volume)
 # Bitcoin Core RPC: http://127.0.0.1:18443 (user pqsb, password pqsb). Explorer: http://127.0.0.1:3002
+# mempool (profile "mempool", started by `./regtest.sh mempool`): http://127.0.0.1:3006. It labels PQSB spends. Its
+# images are built from mempool's source at MEMPOOL_COMMIT (see regtest.sh): the PQSB detection is newer than its
+# published images.
 name: pqsb-regtest
 
 services:
@@ -47,5 +50,76 @@ services:
     ports:
       - "127.0.0.1:3002:3002"
 
+  # ---------------------------------------------------------------- mempool, with an Electrum server and its database
+  electrs:
+    profiles: [mempool]
+    image: getumbrel/electrs:v0.11.1        # v0.12 reads blocks over the node's REST interface, which is off here
+    depends_on:
+      bitcoind:
+        condition: service_healthy
+    command: ["--conf", "/etc/electrs/config.toml"]
+    volumes:
+      - electrs-data:/data
+      - ./electrs.toml:/etc/electrs/config.toml:ro
+
+  mempool-db:
+    profiles: [mempool]
+    image: mariadb:10.5.21
+    environment:
+      MYSQL_DATABASE: mempool
+      MYSQL_USER: mempool
+      MYSQL_PASSWORD: mempool
+      MYSQL_ROOT_PASSWORD: admin
+    volumes:
+      - mempool-db:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "mempool", "-pmempool"]
+      interval: 3s
+      timeout: 5s
+      retries: 30
+
+  mempool-api:
+    profiles: [mempool]
+    image: pqsb-mempool-backend:${MEMPOOL_COMMIT:-d89abebc}
+    depends_on:
+      mempool-db:
+        condition: service_healthy
+      electrs:
+        condition: service_started
+    command: "./wait-for-it.sh mempool-db:3306 --timeout=720 --strict -- ./start.sh"
+    environment:
+      MEMPOOL_BACKEND: electrum
+      ELECTRUM_HOST: electrs
+      ELECTRUM_PORT: "50001"
+      ELECTRUM_TLS_ENABLED: "false"
+      CORE_RPC_HOST: bitcoind
+      CORE_RPC_PORT: "18443"
+      CORE_RPC_USERNAME: pqsb
+      CORE_RPC_PASSWORD: pqsb
+      DATABASE_ENABLED: "true"
+      DATABASE_HOST: mempool-db
+      DATABASE_DATABASE: mempool
+      DATABASE_USERNAME: mempool
+      DATABASE_PASSWORD: mempool
+      STATISTICS_ENABLED: "true"
+      MEMPOOL_AUTOMATIC_POOLS_UPDATE: "false"
+      MEMPOOL_ENABLED: "true"
+    volumes:
+      - mempool-cache:/backend/cache
+
+  mempool-web:
+    profiles: [mempool]
+    image: pqsb-mempool-frontend:${MEMPOOL_COMMIT:-d89abebc}
+    depends_on: [mempool-api]
+    command: "./wait-for mempool-db:3306 --timeout=720 -- nginx -g 'daemon off;'"
+    environment:
+      FRONTEND_HTTP_PORT: "8080"
+      BACKEND_MAINNET_HTTP_HOST: mempool-api
+    ports:
+      - "127.0.0.1:3006:8080"
+
 volumes:
   bitcoin-data:
+  electrs-data:
+  mempool-db:
+  mempool-cache:

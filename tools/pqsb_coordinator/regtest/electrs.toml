@@ -1,0 +1,9 @@
+# electrs for the regtest mempool (docker-compose.yml). The RPC credentials must be in a file: electrs takes no
+# password on its command line.
+network = "regtest"
+auth = "pqsb:pqsb"
+daemon_rpc_addr = "bitcoind:18443"
+daemon_p2p_addr = "bitcoind:18444"
+electrum_rpc_addr = "0.0.0.0:50001"
+db_dir = "/data"
+log_filters = "INFO"
